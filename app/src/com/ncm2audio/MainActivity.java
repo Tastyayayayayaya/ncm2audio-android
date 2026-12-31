@@ -1,7 +1,9 @@
 package com.ncm2audio;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ContentResolver;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.UriPermission;
@@ -33,9 +35,11 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -65,6 +69,8 @@ public class MainActivity extends Activity {
     String treeName = "";
     SharedPreferences prefs;
     final Set<String> existing = new HashSet<String>();
+    final Map<String, Uri> existingUris = new HashMap<String, Uri>();
+    AlertDialog partialDialog;
 
     TextView filesLabel;
     TextView dirLabel;
@@ -103,6 +109,18 @@ public class MainActivity extends Activity {
             rootPathEdit.setText(savedRoot);
         }
         restoreOutDir();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (partialDialog != null) {
+            try {
+                partialDialog.dismiss();
+            } catch (Exception ignored) {
+            }
+            partialDialog = null;
+        }
+        super.onDestroy();
     }
 
     private View buildUi() {
@@ -492,6 +510,7 @@ public class MainActivity extends Activity {
 
     void refreshExisting() {
         existing.clear();
+        existingUris.clear();
         if (treeUri == null) {
             return;
         }
@@ -499,15 +518,26 @@ public class MainActivity extends Activity {
             Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(
                     treeUri, DocumentsContract.getTreeDocumentId(treeUri));
             Cursor c = getContentResolver().query(children,
-                    new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null);
+                    new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                            DocumentsContract.Document.COLUMN_DOCUMENT_ID}, null, null, null);
             if (c != null) {
-                while (c.moveToNext()) {
-                    String n = c.getString(0);
-                    if (n != null) {
-                        existing.add(n);
+                try {
+                    int iId = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+                    while (c.moveToNext()) {
+                        String n = c.getString(0);
+                        if (n != null) {
+                            existing.add(n);
+                            if (iId >= 0) {
+                                String id = c.getString(iId);
+                                if (id != null) {
+                                    existingUris.put(n, DocumentsContract.buildDocumentUriUsingTree(treeUri, id));
+                                }
+                            }
+                        }
                     }
+                } finally {
+                    c.close();
                 }
-                c.close();
             }
         } catch (Exception ignored) {
         }
@@ -527,6 +557,74 @@ public class MainActivity extends Activity {
             return;
         }
         refreshExisting();
+        // 快照本轮开始前的目标目录内容：用于跳过已转换的输出，不受本轮新写文件影响。
+        Set<String> dirSnapshot = new HashSet<String>(existing);
+        Set<String> partialTargets = PartialOutputs.taggedTargets(dirSnapshot);
+        if (!partialTargets.isEmpty()) {
+            // 发现上次没正常收尾的输出：先让用户决定重转替换，还是跳过这些半成品。
+            logPartialDetection(partialTargets);
+            showPartialDialog(dirSnapshot, partialTargets);
+            return;
+        }
+        beginConvert(dirSnapshot, partialTargets, false);
+    }
+
+    /** 记录检测到的未完成输出（带 .ncm2audio-part 标记的最终名）。 */
+    private void logPartialDetection(Set<String> partialTargets) {
+        List<String> names = new ArrayList<String>(partialTargets);
+        Collections.sort(names);
+        log("检测到 " + names.size() + " 个未完成的输出（带 " + PartialOutputs.TAG_SUFFIX + " 标记）：");
+        int shown = Math.min(names.size(), 30);
+        for (int i = 0; i < shown; i++) {
+            log("   " + names.get(i));
+        }
+        if (names.size() > shown) {
+            log("   … 另有 " + (names.size() - shown) + " 个");
+        }
+    }
+
+    /** 弹窗询问如何处理未完成输出。buttons 用命名的静态类，避免 d8 匿名类 bug。 */
+    private void showPartialDialog(final Set<String> dirSnapshot, final Set<String> partialTargets) {
+        List<String> names = new ArrayList<String>(partialTargets);
+        Collections.sort(names);
+        StringBuilder msg = new StringBuilder();
+        msg.append("目标目录里有 ").append(names.size())
+                .append(" 个输出没正常收尾（发现 .ncm2audio-part 标记，上次转换可能是被强制中断的）：");
+        int shown = Math.min(names.size(), 8);
+        for (int i = 0; i < shown; i++) {
+            msg.append("\n\n• ").append(names.get(i));
+        }
+        if (names.size() > shown) {
+            msg.append("\n… 等共 ").append(names.size()).append(" 个");
+        }
+        msg.append("\n\n继续并替换：本次遇到对应输出时重新转换并覆盖半成品，完成后再移除标记。")
+                .append("\n跳过半成品：保留这些标记和半成品，本次不转换、不覆盖它们，避免问题 NCM 反复中断。")
+                .append("\n\n已正常完成的历史输出仍会自动跳过。");
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("检测到未完成的输出")
+                .setMessage(msg.toString())
+                .setPositiveButton("继续并替换", new PartialChoice(this, dirSnapshot, partialTargets))
+                .setNegativeButton("跳过半成品", new PartialChoice(this, dirSnapshot, partialTargets))
+                .setNeutralButton("取消", new PartialChoice(this, dirSnapshot, partialTargets))
+                .setCancelable(true)
+                .create();
+        partialDialog = dialog;
+        dialog.show();
+    }
+
+    /**
+     * 真正启动转换。dirSnapshot 是确认开始前目标目录的名字快照；partialTargets 是其中带标记的未完成输出。
+     * replacePartials=true：遇到这些名字时重新写入替换；false：照旧跳过它们。
+     */
+    void beginConvert(Set<String> dirSnapshot, Set<String> partialTargets, boolean replacePartials) {
+        if (running || scanning) {
+            return;
+        }
+        // 标记文件自身不是输出；但带标记的最终名仍保留在 existing 集合里占位。
+        Set<String> namesForPlan = PartialOutputs.existingForPlan(dirSnapshot);
+        if (!partialTargets.isEmpty()) {
+            log(replacePartials ? "处理方式：继续并替换半成品" : "处理方式：跳过半成品");
+        }
 
         long total = 0;
         for (SourceItem s : sources) {
@@ -539,27 +637,13 @@ public class MainActivity extends Activity {
         progress.setProgress(0);
 
         ConvertTask task = new ConvertTask(this, new ArrayList<SourceItem>(sources),
-                coverBox.isChecked(), tagBox.isChecked(), total);
+                coverBox.isChecked(), tagBox.isChecked(), total,
+                namesForPlan, partialTargets, replacePartials,
+                new HashMap<String, Uri>(existingUris));
         new Thread(task).start();
     }
 
     // ── 工具方法 ──
-    String uniqueName(String name) {
-        if (!existing.contains(name)) {
-            return name;
-        }
-        int dot = name.lastIndexOf('.');
-        String stem = dot > 0 ? name.substring(0, dot) : name;
-        String ext = dot > 0 ? name.substring(dot) : "";
-        for (int i = 2; i < 1000; i++) {
-            String cand = stem + " (" + i + ")" + ext;
-            if (!existing.contains(cand)) {
-                return cand;
-            }
-        }
-        return name;
-    }
-
     static String mimeOf(String fmt) {
         if ("flac".equals(fmt)) {
             return "audio/flac";
@@ -765,6 +849,31 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 「未完成输出」弹窗的按钮：继续并替换／跳过半成品／取消。 */
+    static final class PartialChoice implements DialogInterface.OnClickListener {
+        private final MainActivity a;
+        private final Set<String> dirSnapshot;
+        private final Set<String> partialTargets;
+
+        PartialChoice(MainActivity a, Set<String> dirSnapshot, Set<String> partialTargets) {
+            this.a = a;
+            this.dirSnapshot = dirSnapshot;
+            this.partialTargets = partialTargets;
+        }
+
+        @Override
+        public void onClick(DialogInterface dialog, int which) {
+            a.partialDialog = null;
+            if (which == DialogInterface.BUTTON_POSITIVE) {
+                a.beginConvert(dirSnapshot, partialTargets, true);
+            } else if (which == DialogInterface.BUTTON_NEGATIVE) {
+                a.beginConvert(dirSnapshot, partialTargets, false);
+            } else {
+                a.log("已取消：未开始转换");
+            }
+        }
+    }
+
     static final class UiAppend implements Runnable {
         private final MainActivity a;
         private final String text;
@@ -821,12 +930,14 @@ public class MainActivity extends Activity {
     static final class UiDone implements Runnable {
         private final MainActivity a;
         private final int ok;
+        private final int skipped;
         private final int fail;
         private final boolean stopped;
 
-        UiDone(MainActivity a, int ok, int fail, boolean stopped) {
+        UiDone(MainActivity a, int ok, int skipped, int fail, boolean stopped) {
             this.a = a;
             this.ok = ok;
+            this.skipped = skipped;
             this.fail = fail;
             this.stopped = stopped;
         }
@@ -835,11 +946,12 @@ public class MainActivity extends Activity {
         public void run() {
             a.running = false;
             a.startBtn.setText("开始转换");
-            a.status.setText("完成：成功 " + ok + "，失败 " + fail);
+            a.status.setText("完成：成功 " + ok + "，跳过 " + skipped + "，失败 " + fail);
             if (!stopped) {
                 a.progress.setProgress(1000);
             }
-            Toast.makeText(a, "完成，成功 " + ok + " 个", Toast.LENGTH_SHORT).show();
+            Toast.makeText(a, "完成，成功 " + ok + " 个，跳过 " + skipped + " 个",
+                    Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1035,22 +1147,49 @@ public class MainActivity extends Activity {
         private final boolean wantCover;
         private final boolean wantTags;
         private final long grandTotal;
+        private final OutputPlan plan;
+        private final Set<String> partialTargets;
+        private final boolean replacePartials;
+        private final Map<String, Uri> urisAtStart;
 
-        ConvertTask(MainActivity a, List<SourceItem> batch, boolean wantCover, boolean wantTags, long grandTotal) {
+        ConvertTask(MainActivity a, List<SourceItem> batch, boolean wantCover, boolean wantTags,
+                    long grandTotal, Set<String> existingAtStart, Set<String> partialTargets,
+                    boolean replacePartials, Map<String, Uri> urisAtStart) {
             this.a = a;
             this.batch = batch;
             this.wantCover = wantCover;
             this.wantTags = wantTags;
             this.grandTotal = grandTotal;
+            this.plan = new OutputPlan(existingAtStart);
+            this.partialTargets = partialTargets;
+            this.replacePartials = replacePartials;
+            this.urisAtStart = urisAtStart;
         }
 
         private Uri currentOut;
+        private Uri currentTag;
 
         @Override
         public void run() {
             int ok = 0;
+            int skipped = 0;
             int fail = 0;
             long doneBytes = 0;
+            // 跳过半成品时，若某个源主干下的未完成输出数量不少于本批该主干的源数量，
+            // 则这批同名源全部直接跳过，连源文件头部都不读取（防有问题的 NCM 再次引发问题）。
+            Map<String, Integer> partialByStem = PartialOutputs.taggedCountByStem(partialTargets);
+            Map<String, Integer> sourcesByStem = new HashMap<String, Integer>();
+            for (int k = 0; k < batch.size(); k++) {
+                String rawStem = stripExt(batch.get(k).name);
+                String key = PartialOutputs.canonicalStem(rawStem);
+                // 仅对本身不带重名后缀的源启用提前跳过；名字本身就带 " (2)" 的源
+                // 不能确定是否属于该组，按正常流程探测格式后由 OutputPlan 精确分配槽位。
+                if (key == null || !key.equals(rawStem)) {
+                    continue;
+                }
+                Integer old = sourcesByStem.get(key);
+                sourcesByStem.put(key, old == null ? 1 : old.intValue() + 1);
+            }
             for (int i = 0; i < batch.size() && !a.stopFlag; i++) {
                 SourceItem item = batch.get(i);
                 String name = item.display;
@@ -1058,47 +1197,122 @@ public class MainActivity extends Activity {
                 long size = item.size;
                 a.ui.post(new UiStatus(a, "处理中 " + (i + 1) + "/" + batch.size() + "：" + name));
                 currentOut = null;
+                currentTag = null;
+                String stemKey = PartialOutputs.canonicalStem(stem);
+                Integer partialCount = partialByStem.get(stemKey);
+                Integer sourceCount = sourcesByStem.get(stemKey);
+                if (!replacePartials && partialCount != null && sourceCount != null
+                        && stemKey != null && stemKey.equals(stem)
+                        && partialCount.intValue() >= sourceCount.intValue()) {
+                    skipped++;
+                    a.log("• " + name + "（未完成半成品，已跳过；未读取源文件）");
+                    doneBytes += size;
+                    if (grandTotal > 0) {
+                        a.ui.post(new UiProgress(a, doneBytes, grandTotal));
+                    } else {
+                        a.ui.post(new UiProgress(a, i + 1, batch.size()));
+                    }
+                    continue;
+                }
                 try {
                     String fmt = probeFormat(a, item);
                     if (fmt == null) {
                         throw new IOException("不是有效的 .ncm 文件");
                     }
-                    String outName = a.uniqueName(stem + "." + fmt);
-                    Uri outUri = DocumentsContract.createDocument(
-                            a.getContentResolver(), a.parentDocUri, mimeOf(fmt), outName);
-                    if (outUri == null) {
-                        throw new IOException("无法在输出目录创建文件");
-                    }
-                    currentOut = outUri;
-                    ProgressReporter reporter = new ProgressReporter(a, doneBytes, grandTotal);
-                    InputStream in = null;
-                    OutputStream out = null;
-                    try {
-                        in = openSource(a, item);
-                        out = a.getContentResolver().openOutputStream(outUri);
-                        if (in == null || out == null) {
-                            throw new IOException("无法打开文件流");
+                    OutputPlan.Decision decision = plan.decide(stem + "." + fmt);
+                    boolean isPartial = partialTargets.contains(decision.name);
+                    boolean replace = PartialOutputs.replaceChosen(
+                            decision, replacePartials, partialTargets);
+                    if (decision.skip && !replace) {
+                        // 目标目录已有对应输出（含历史重名后缀），不创建、不覆盖、不改写。
+                        // 若它是上次被强杀留下的半成品且用户选择跳过，同样原样保留标记与数据。
+                        skipped++;
+                        a.log("• " + name + "  →  " + decision.name
+                                + (isPartial ? "（未完成半成品，已跳过）" : "（已存在，跳过）"));
+                    } else {
+                        String outName = decision.name;
+                        String tagName = PartialOutputs.tagName(outName);
+                        Uri outUri;
+                        if (replace) {
+                            // 半成品占用的最终名：复用它的数据文件和已有标记，重新写入覆盖。
+                            Uri existingTag = urisAtStart.get(tagName);
+                            if (existingTag == null) {
+                                throw new IOException("找不到未完成标记：" + tagName);
+                            }
+                            currentTag = existingTag;
+                            outUri = urisAtStart.get(outName);
+                            if (outUri == null) {
+                                // 只有标记、数据文件没来得及创建：按原名新建。
+                                outUri = DocumentsContract.createDocument(a.getContentResolver(),
+                                        a.parentDocUri, mimeOf(fmt), outName);
+                                if (outUri == null) {
+                                    throw new IOException("无法在输出目录创建文件");
+                                }
+                            }
+                        } else {
+                            // 新输出：先打标记，再创建并写数据。中途被强杀时标记会留下。
+                            Uri tagUri = DocumentsContract.createDocument(a.getContentResolver(),
+                                    a.parentDocUri, "application/octet-stream", tagName);
+                            if (tagUri == null) {
+                                throw new IOException("无法创建未完成标记：" + tagName);
+                            }
+                            currentTag = tagUri;
+                            outUri = DocumentsContract.createDocument(
+                                    a.getContentResolver(), a.parentDocUri, mimeOf(fmt), outName);
+                            if (outUri == null) {
+                                throw new IOException("无法在输出目录创建文件");
+                            }
                         }
-                        Converter.convert(in, out, wantCover, wantTags, size, reporter);
-                    } finally {
-                        closeQuietly(in);
-                        closeQuietly(out);
+                        currentOut = outUri;
+                        if (replace) {
+                            a.log("↻ " + name + "  →  " + outName + "（继续完成并替换半成品）");
+                        }
+                        ProgressReporter reporter = new ProgressReporter(a, doneBytes, grandTotal);
+                        InputStream in = null;
+                        OutputStream out = null;
+                        try {
+                            in = openSource(a, item);
+                            out = replace
+                                    ? a.getContentResolver().openOutputStream(outUri, "rwt")
+                                    : a.getContentResolver().openOutputStream(outUri);
+                            if (in == null || out == null) {
+                                throw new IOException("无法打开文件流");
+                            }
+                            Converter.convert(in, out, wantCover, wantTags, size, reporter);
+                            // 正常关闭成功才算写完整；close 抛异常会走 catch，仍视为失败。
+                            out.close();
+                            out = null;
+                        } finally {
+                            closeQuietly(in);
+                            if (out != null) {
+                                closeQuietly(out);
+                            }
+                        }
+                        // 只有在整份数据写完并关闭之后，才移除未完成标记。
+                        boolean tagRemoved = false;
+                        try {
+                            tagRemoved = DocumentsContract.deleteDocument(
+                                    a.getContentResolver(), currentTag);
+                        } catch (Exception ignored) {
+                        }
+                        if (!tagRemoved) {
+                            throw new IOException("输出已写完但无法移除未完成标记");
+                        }
+                        currentTag = null;
+                        currentOut = null;
+                        ok++;
+                        a.log(replace
+                                ? "✓ " + name + "  →  " + outName + "（半成品已替换完成）"
+                                : "✓ " + name + "  →  " + outName);
                     }
-                    ok++;
-                    a.existing.add(outName);
-                    a.log("✓ " + name + "  →  " + outName);
                 } catch (Exception e) {
                     fail++;
                     a.log("✗ " + name + "：" + e.getClass().getSimpleName()
                             + (e.getMessage() == null ? "" : " " + e.getMessage()));
-                    // 失败时删掉半截输出，避免留下无法播放的残file
-                    if (currentOut != null) {
-                        try {
-                            DocumentsContract.deleteDocument(a.getContentResolver(), currentOut);
-                        } catch (Exception ignored) {
-                        }
-                        currentOut = null;
-                    }
+                    // 可捕获的失败尽量清理数据和标记；删不掉数据时保留标记，下次仍能检测到。
+                    cleanupIncomplete(a, currentOut, currentTag);
+                    currentOut = null;
+                    currentTag = null;
                 }
                 doneBytes += size;
                 if (grandTotal > 0) {
@@ -1107,7 +1321,31 @@ public class MainActivity extends Activity {
                     a.ui.post(new UiProgress(a, i + 1, batch.size()));
                 }
             }
-            a.ui.post(new UiDone(a, ok, fail, a.stopFlag));
+            a.ui.post(new UiDone(a, ok, skipped, fail, a.stopFlag));
+        }
+
+        /**
+         * 清理失败的半成品：先删数据文件；只有数据文件确实不存在/已删除时，才删未完成标记。
+         * 若数据文件删不掉，则故意保留标记，使下一次启动仍能检测并让用户选择处理。
+         */
+        private static void cleanupIncomplete(MainActivity a, Uri outUri, Uri tagUri) {
+            if (outUri != null) {
+                boolean outGone = false;
+                try {
+                    outGone = DocumentsContract.deleteDocument(a.getContentResolver(), outUri);
+                } catch (Exception ignored) {
+                }
+                if (!outGone) {
+                    a.log("  提示：未能自动清理未完成的输出，保留标记以便下次检测");
+                    return;
+                }
+            }
+            if (tagUri != null) {
+                try {
+                    DocumentsContract.deleteDocument(a.getContentResolver(), tagUri);
+                } catch (Exception ignored) {
+                }
+            }
         }
 
         private static void closeQuietly(Closeable c) {

@@ -22,7 +22,7 @@ if ($env:ANDROID_SDK_ROOT) { $sdkCandidates += $env:ANDROID_SDK_ROOT }
 if ($env:ANDROID_HOME)     { $sdkCandidates += $env:ANDROID_HOME }
 if ($env:LOCALAPPDATA)     { $sdkCandidates += (Join-Path $env:LOCALAPPDATA 'Android\Sdk') }
 if ($env:USERPROFILE)      { $sdkCandidates += (Join-Path $env:USERPROFILE 'Android\Sdk') }
-$sdkCandidates += @('D:\app\android-sdk', 'C:\Android\android-sdk')
+if ($env:SystemDrive)     { $sdkCandidates += (Join-Path $env:SystemDrive 'Android\android-sdk') }
 $SDK = $null
 foreach ($cand in $sdkCandidates) {
     if ($cand -and (Test-Path (Join-Path $cand 'build-tools'))) { $SDK = $cand; break }
@@ -72,11 +72,6 @@ if (-not $PY) {
     $pyCmd = Get-Command python -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($pyCmd) { $PY = $pyCmd.Source }
 }
-if (-not $PY -or -not (Test-Path $PY)) {
-    foreach ($cand in @('C:\Program Files\Python314\python.exe', 'C:\Program Files\Python312\python.exe')) {
-        if (Test-Path $cand) { $PY = $cand; break }
-    }
-}
 if (-not $PY -or -not (Test-Path $PY)) { throw '未找到 Python 3，请将其加入 PATH 或设置 NCM2AUDIO_PYTHON。' }
 
 foreach ($tool in @('javac', 'keytool')) {
@@ -103,14 +98,15 @@ Write-Host '[2/7] 链接资源与清单 (aapt2 link)'
     --manifest "$APP\AndroidManifest.xml" -R "$BUILD\res.zip" `
     --java "$BUILD\gen" --auto-add-overlay `
     --min-sdk-version 26 --target-sdk-version 34 `
-    --version-code 5 --version-name '1.3.1'
+    --version-code 7 --version-name '1.5.0'
 if ($LASTEXITCODE -ne 0) { throw 'aapt2 link 失败' }
 
 Write-Host '[3/7] 编译 Java (javac)'
 $srcs = @(
     "$SRC\Json.java", "$SRC\NcmHeader.java", "$SRC\ImageInfo.java",
     "$SRC\FlacTagger.java", "$SRC\Mp3Tagger.java", "$SRC\Converter.java",
-    "$SRC\SourceItem.java", "$SRC\RootShell.java", "$SRC\MainActivity.java"
+    "$SRC\SourceItem.java", "$SRC\RootShell.java", "$SRC\OutputPlan.java", "$SRC\PartialOutputs.java",
+    "$SRC\MainActivity.java"
 )
 $rjava = Get-ChildItem "$BUILD\gen" -Recurse -Filter 'R.java' -ErrorAction SilentlyContinue
 if ($rjava) { $srcs += $rjava[0].FullName }
