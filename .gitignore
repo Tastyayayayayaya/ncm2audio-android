@@ -1,0 +1,27 @@
+# 构建产物
+/build/
+/dist/
+/ncm2audio.apk
+/ncm2audio.apk.idsig
+*.idsig
+
+# 本地签名（切勿提交）
+/debug.keystore
+*.keystore
+*.jks
+keystore.properties
+
+# 构建时生成的图标
+/app/res/mipmap/ic_launcher.png
+
+# Python
+__pycache__/
+*.py[cod]
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+local.properties
