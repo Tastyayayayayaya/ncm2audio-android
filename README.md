@@ -37,7 +37,7 @@
 
 仓库以源码为主，不提交二进制构建产物。任选一种方式得到 APK：
 
-1. **GitHub Releases 直接下载（推荐）**：打开 [Releases](https://github.com/wtmdyslawas/ncm2audio-android/releases/latest) 下载最新版 `ncm2audio-1.5.0.apk`。这是由 [Build APK 工作流](https://github.com/wtmdyslawas/ncm2audio-android/actions/workflows/build.yml) 从当前源码自动构建并上传的 APK，发布说明中附有文件大小与 SHA-256。它使用 CI 自动生成的 Android Debug 签名；若你已安装本地自建的同版本 APK，两边调试签名不同不能覆盖安装，请先备份并卸载旧版（会清除应用内保存的目录授权偏好）再安装。
+1. **GitHub Releases 直接下载（推荐）**：打开 [Releases](https://github.com/wtmdyslawas/ncm2audio-android/releases/latest) 下载最新版 `ncm2audio-1.5.0.apk`。这是由 [Build APK 工作流](https://github.com/wtmdyslawas/ncm2audio-android/actions/workflows/build.yml) 从当前源码自动构建并上传的 APK，发布说明中附有文件大小与 SHA-256。每次 CI 构建都会在临时环境自动生成一把新的 Android Debug 签名；它与本地自建 APK、旧版 Release 的签名都不同，因此本版 APK 通常不能直接覆盖安装已有旧版（即使包名相同），请先备份，再用系统设置或 `adb uninstall com.ncm2audio` 卸载旧版（会清除应用内保存的目录授权偏好）后安装。若你安装的是同一份 CI 产物或自己的同一把钥匙所签版本，则可正常覆盖升级。
 2. **GitHub Actions 构建**：打开 [Build APK 工作流](https://github.com/wtmdyslawas/ncm2audio-android/actions/workflows/build.yml) → *Run workflow* → 运行结束后在该次运行的 *Artifacts* 中下载 `ncm2audio-apk`（zip 里有 `ncm2audio.apk`）。
 3. **本地构建**：见[构建](#构建)，生成的 `ncm2audio.apk` 位于项目根目录。
 
