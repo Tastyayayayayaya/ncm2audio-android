@@ -28,13 +28,20 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android platform and build-tools
         shell: pwsh
         run: |
-          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+          # windows-latest 已预装 Android SDK 与 cmdline-tools；不再使用会尝试安装
+          # 已废弃 "tools" 包的 android-actions/setup-android@v3。
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          if (-not $sdk) { $sdk = 'C:\Android\android-sdk' }
+          $sm = Get-ChildItem "$sdk\cmdline-tools" -Recurse -Filter 'sdkmanager.bat' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sm) { throw "sdkmanager.bat not found under $sdk" }
+          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using SDK $sdk and sdkmanager $($sm.FullName)"
+          1..30 | ForEach-Object { 'y' } | & $sm.FullName 'platforms;android-34' 'build-tools;34.0.0'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build APK
         shell: pwsh
@@ -44,7 +51,10 @@ jobs:
         shell: pwsh
         run: |
           Get-ChildItem ncm2audio.apk | Select-Object Name, Length
-          & apksigner verify --verbose --print-certs ncm2audio.apk
+          $sdk = $env:ANDROID_SDK_ROOT
+          $bt = Get-ChildItem "$sdk\build-tools" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          & (Join-Path $bt.FullName 'apksigner.bat') verify --verbose --print-certs ncm2audio.apk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

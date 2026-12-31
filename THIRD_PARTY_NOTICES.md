@@ -48,7 +48,6 @@
 | actions/checkout | <https://github.com/actions/checkout> | MIT | 获取仓库源码 |
 | actions/setup-java | <https://github.com/actions/setup-java> | MIT | 安装 Temurin JDK 17 |
 | actions/setup-python | <https://github.com/actions/setup-python> | MIT | 安装 Python 3.12 |
-| android-actions/setup-android | <https://github.com/android-actions/setup-android> | MIT | 配置 Android SDK 命令行工具 |
 | actions/upload-artifact | <https://github.com/actions/upload-artifact> | MIT | 上传构建产物 `ncm2audio-apk` |
 
 以上 CI actions 只在 GitHub Actions 工作流中使用，不会进入 APK，也不是本地构建时的必需依赖（本地只需要 JDK、Android SDK、Python 和 PowerShell）。

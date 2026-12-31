@@ -145,7 +145,7 @@ powershell -ExecutionPolicy Bypass -File .\build-apk.ps1
 
 ### GitHub Actions
 
-推送到 `main` 或手动触发 `.github/workflows/build.yml` 时，在 `windows-latest` 上用 JDK 17 与 Android SDK 34 执行同一个 `build-apk.ps1`，并把生成的 APK 作为 `ncm2audio-apk` Artifact 上传（保留 14 天）。
+推送到 `main` 或手动触发 `.github/workflows/build.yml` 时，在 `windows-latest` 上用 JDK 17 与 Android SDK 34 执行同一个 `build-apk.ps1`，并把生成的 APK 作为 `ncm2audio-apk` Artifact 上传（保留 14 天）。工作流复用 runner 预装的 Android SDK，由 `sdkmanager` 安装 `platforms;android-34` 与 `build-tools;34.0.0`。
 
 ## 项目结构
 
@@ -210,7 +210,7 @@ ncm2audio-android/
 | [Python](https://www.python.org/) | PSF License | 辅助脚本 `add_dex.py`、`generate_icon.py` 的解释器 |
 | [FFmpeg / ffprobe](https://ffmpeg.org/) | LGPL / GPL（取决于构建选项） | 仅开发期音视频元数据、标签与完整性校验；不打包、非运行依赖 |
 | [Magisk](https://github.com/topjohnwu/Magisk) | GPL-3.0 | 真机测试时提供 root 管理与 `su` 授权；非项目依赖、不打包 |
-| [GitHub Actions](https://github.com/features/actions) 及 `actions/checkout`、`actions/setup-java`、`actions/setup-python`、`actions/upload-artifact`、`android-actions/setup-android` | 各自仓库的开源许可 | CI 自动构建与上传 APK 产物；不打包 |
+| [GitHub Actions](https://github.com/features/actions) 及 `actions/checkout`、`actions/setup-java`、`actions/setup-python`、`actions/upload-artifact` | 各自仓库的开源许可 | CI 自动构建与上传 APK 产物；不打包 |
 
 更深层的 NCM 格式背景可追溯至 [anonymous5l/ncmdump](https://github.com/anonymous5l/ncmdump)、[taurusxin/ncmdump](https://github.com/taurusxin/ncmdump) 以及 manalogues《NCM文件的加解密笔记》（CC BY 4.0）等公开资料；本项目在实现时主要直接参考了上表前两项。
 
