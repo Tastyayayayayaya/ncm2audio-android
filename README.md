@@ -6,6 +6,7 @@
 > 不是转码器，也不是音乐下载器。
 
 ![version](https://img.shields.io/badge/version-v1.3.1-blue.svg)
+[![release](https://img.shields.io/badge/release-v1.3.1-brightgreen.svg)](https://github.com/wtmdyslawas/ncm2audio-android/releases/latest)
 ![platform](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3ddc84.svg)
 ![size](https://img.shields.io/badge/APK-~41%20KB-lightgrey.svg)
 ![license](https://img.shields.io/badge/license-MIT-yellow.svg)
@@ -35,8 +36,9 @@
 
 仓库以源码为主，不提交二进制构建产物。任选一种方式得到 APK：
 
-1. **GitHub Actions 构建**：打开 [Build APK 工作流](https://github.com/wtmdyslawas/ncm2audio-android/actions/workflows/build.yml) → *Run workflow* → 运行结束后在该次运行的 *Artifacts* 中下载 `ncm2audio-apk`（zip 里有 `ncm2audio.apk`）。
-2. **本地构建**：见[构建](#构建)，生成的 `ncm2audio.apk` 位于项目根目录。
+1. **GitHub Releases 直接下载（推荐）**：打开 [Releases](https://github.com/wtmdyslawas/ncm2audio-android/releases/latest) 下载最新版 `ncm2audio-1.3.1.apk`。这是由 [Build APK 工作流](https://github.com/wtmdyslawas/ncm2audio-android/actions/workflows/build.yml) 从当前源码自动构建并上传的 APK，发布说明中附有文件大小与 SHA-256。它使用 CI 自动生成的 Android Debug 签名；若你已安装本地自建的同版本 APK，两边调试签名不同不能覆盖安装，请先备份并卸载旧版（会清除应用内保存的目录授权偏好）再安装。
+2. **GitHub Actions 构建**：打开 [Build APK 工作流](https://github.com/wtmdyslawas/ncm2audio-android/actions/workflows/build.yml) → *Run workflow* → 运行结束后在该次运行的 *Artifacts* 中下载 `ncm2audio-apk`（zip 里有 `ncm2audio.apk`）。
+3. **本地构建**：见[构建](#构建)，生成的 `ncm2audio.apk` 位于项目根目录。
 
 安装：把 APK 传到手机后点开安装（按提示允许安装未知来源应用），或在开启 USB 调试后执行 `adb install -r ncm2audio.apk`。
 
